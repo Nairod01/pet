@@ -1,0 +1,1057 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>💨 Fart Battle Arena</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0d0620;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Segoe UI', Tahoma, sans-serif;
+      overflow: hidden;
+    }
+    canvas {
+      border: 2px solid #5c2fa8;
+      border-radius: 8px;
+      box-shadow: 0 0 40px rgba(92,47,168,0.6);
+      cursor: crosshair;
+      display: block;
+      max-width: 100vw;
+      max-height: 100vh;
+    }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// ─── Canvas setup ─────────────────────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+const W = 820, H = 620;
+canvas.width  = W;
+canvas.height = H;
+
+// roundRect polyfill for older browsers
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+    this.beginPath();
+    this.moveTo(x + r, y);
+    this.arcTo(x + w, y, x + w, y + h, r);
+    this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r);
+    this.arcTo(x, y, x + w, y, r);
+    this.closePath();
+  };
+}
+
+// ─── Fart types ───────────────────────────────────────────────────────────────
+const FART_TYPES = [
+  {
+    id: 0, name: 'Classique', key: '1', emoji: '💨',
+    color: '#c8a84b', glowColor: 'rgba(200,168,75,0.5)',
+    damage: 20, speed: 320, radius: 22, cooldown: 0.7,
+    range: 650, duration: 0,
+    unlockLevel: 1,
+    desc: 'Un bon vieux pet bien classique'
+  },
+  {
+    id: 1, name: 'Méga Pet', key: '2', emoji: '💣',
+    color: '#c0521a', glowColor: 'rgba(192,82,26,0.6)',
+    damage: 60, speed: 190, radius: 52, cooldown: 2.8,
+    range: 500, duration: 0,
+    unlockLevel: 3,
+    desc: 'Dévastateur mais lent'
+  },
+  {
+    id: 2, name: 'SBD', key: '3', emoji: '☠️',
+    color: '#2e8b3e', glowColor: 'rgba(46,139,62,0.5)',
+    damage: 28, speed: 580, radius: 13, cooldown: 0.35,
+    range: 750, duration: 0,
+    unlockLevel: 5,
+    desc: 'Silencieux mais mortel - rapide!'
+  },
+  {
+    id: 3, name: 'Nuage', key: '4', emoji: '🌫️',
+    color: '#7030a0', glowColor: 'rgba(112,48,160,0.5)',
+    damage: 8, speed: 140, radius: 65, cooldown: 3.5,
+    range: 400, duration: 4.5,
+    unlockLevel: 8,
+    desc: 'Laisse un nuage puant persistant'
+  },
+  {
+    id: 4, name: 'Turbo', key: '5', emoji: '🚀',
+    color: '#c84b4b', glowColor: 'rgba(200,75,75,0.5)',
+    damage: 12, speed: 650, radius: 11, cooldown: 0.12,
+    range: 600, duration: 0,
+    unlockLevel: 12,
+    desc: 'Rafale de pets ultrarapides'
+  },
+  {
+    id: 5, name: 'Atomique', key: '6', emoji: '☢️',
+    color: '#d4c800', glowColor: 'rgba(212,200,0,0.7)',
+    damage: 120, speed: 90, radius: 105, cooldown: 9,
+    range: 450, duration: 0,
+    unlockLevel: 20,
+    desc: 'L\'arme ultime du péteur'
+  },
+];
+
+// ─── Enemy types ──────────────────────────────────────────────────────────────
+const ENEMY_TYPES = [
+  {
+    name: 'Péteur', color: '#d06020', emoji: '😤',
+    hp: 55, speed: 75, size: 22,
+    fartInterval: 2.8, fartDamage: 12, fartSpeed: 230, fartRadius: 18,
+    xp: 10
+  },
+  {
+    name: 'Sprinter', color: '#d03030', emoji: '🏃',
+    hp: 35, speed: 160, size: 17,
+    fartInterval: 3.2, fartDamage: 9, fartSpeed: 370, fartRadius: 14,
+    xp: 14
+  },
+  {
+    name: 'Gros', color: '#8030b0', emoji: '🐷',
+    hp: 160, speed: 38, size: 36,
+    fartInterval: 3.8, fartDamage: 38, fartSpeed: 140, fartRadius: 48,
+    xp: 35
+  },
+  {
+    name: 'Sniper', color: '#2060c0', emoji: '🎯',
+    hp: 45, speed: 55, size: 19,
+    fartInterval: 4.2, fartDamage: 42, fartSpeed: 480, fartRadius: 16,
+    xp: 28
+  },
+];
+
+// ─── Game state ───────────────────────────────────────────────────────────────
+const XP_BASE   = 100;
+const XP_MULT   = 1.3;
+const MAX_WAVES = 20;
+
+function makePlayer() {
+  return {
+    x: W / 2, y: H / 2, vx: 0, vy: 0,
+    size: 24, hp: 100, maxHp: 100,
+    speed: 185,
+    level: 1, xp: 0, xpToNext: XP_BASE,
+    selectedFart: 0,
+    cooldowns: new Array(FART_TYPES.length).fill(0),
+    stink: 0, maxStink: 100,
+    stunTimer: 0,
+    score: 0, kills: 0,
+    color: '#3acc70', emoji: '😏',
+  };
+}
+
+let player;
+let enemies, projectiles, stinkClouds, particles, notifications;
+let wave, betweenWaves, waveCountdown, gameState;
+// gameState: 'title' | 'playing' | 'gameover'
+let keys   = {};
+let mouse  = { x: W / 2, y: H / 2 };
+let lastTs = 0;
+let bgStars = [];
+
+// ─── Init background stars ────────────────────────────────────────────────────
+for (let i = 0; i < 80; i++) {
+  bgStars.push({ x: Math.random() * W, y: Math.random() * H,
+                  r: Math.random() * 1.5 + 0.3, a: Math.random() });
+}
+
+// ─── Input ────────────────────────────────────────────────────────────────────
+window.addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.key === ' ') { e.preventDefault(); tryShoot(); }
+  const n = parseInt(e.key);
+  if (n >= 1 && n <= FART_TYPES.length) trySelectFart(n - 1);
+});
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+canvas.addEventListener('mousemove', e => {
+  const r = canvas.getBoundingClientRect();
+  const sx = canvas.width  / r.width;
+  const sy = canvas.height / r.height;
+  mouse.x = (e.clientX - r.left) * sx;
+  mouse.y = (e.clientY - r.top)  * sy;
+});
+
+canvas.addEventListener('click', e => {
+  if (gameState === 'title') { startGame(); return; }
+  if (gameState === 'gameover') {
+    const r = canvas.getBoundingClientRect();
+    const sx = canvas.width  / r.width;
+    const sy = canvas.height / r.height;
+    const cx = (e.clientX - r.left) * sx;
+    const cy = (e.clientY - r.top)  * sy;
+    // Restart button area
+    if (cx >= W/2-110 && cx <= W/2+110 && cy >= H/2+120 && cy <= H/2+165) {
+      startGame(); return;
+    }
+    return;
+  }
+  tryShoot();
+});
+
+function trySelectFart(idx) {
+  if (idx < FART_TYPES.length && player.level >= FART_TYPES[idx].unlockLevel) {
+    player.selectedFart = idx;
+  }
+}
+
+// ─── Game start / reset ───────────────────────────────────────────────────────
+function startGame() {
+  player       = makePlayer();
+  enemies      = [];
+  projectiles  = [];
+  stinkClouds  = [];
+  particles    = [];
+  notifications = [];
+  wave         = 1;
+  betweenWaves = false;
+  waveCountdown = 0;
+  gameState    = 'playing';
+  spawnWave();
+}
+
+// ─── XP / Level ───────────────────────────────────────────────────────────────
+function gainXP(amount) {
+  player.xp += amount;
+  while (player.xp >= player.xpToNext) {
+    player.xp -= player.xpToNext;
+    player.level++;
+    player.xpToNext = Math.floor(XP_BASE * Math.pow(XP_MULT, player.level - 1));
+    player.maxHp += 15;
+    player.hp = Math.min(player.maxHp, player.hp + 30);
+    player.speed += 4;
+    spawnBurst(player.x, player.y, '#ffd700', 30);
+    const nf = FART_TYPES.find(f => f.unlockLevel === player.level);
+    if (nf) pushNotif(`🔓 Débloqué: ${nf.name} ${nf.emoji} (touche ${nf.key})`, '#a07fe0');
+    else pushNotif(`⬆️ Niveau ${player.level} !`, '#ffd700');
+  }
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+function pushNotif(text, color = '#fff') {
+  notifications.push({ text, color, life: 3.5 });
+}
+
+// ─── Wave spawning ────────────────────────────────────────────────────────────
+function spawnWave() {
+  const count   = 3 + wave * 2;
+  const tier    = Math.min(Math.floor((wave - 1) / 3), ENEMY_TYPES.length - 1);
+  const pool    = ENEMY_TYPES.slice(0, tier + 1);
+  const scale   = 1 + (wave - 1) * 0.18;
+
+  for (let i = 0; i < count; i++) {
+    const et = pool[Math.floor(Math.random() * pool.length)];
+    let ex, ey;
+    switch (Math.floor(Math.random() * 4)) {
+      case 0: ex = Math.random() * W; ey = -40; break;
+      case 1: ex = W + 40;  ey = Math.random() * H; break;
+      case 2: ex = Math.random() * W; ey = H + 40; break;
+      default: ex = -40; ey = Math.random() * H; break;
+    }
+    enemies.push({
+      x: ex, y: ey, vx: 0, vy: 0,
+      typeName: et.name,
+      color: et.color, emoji: et.emoji,
+      hp: et.hp * scale, maxHp: et.hp * scale,
+      speed: et.speed * (1 + (wave - 1) * 0.04),
+      size: et.size,
+      fartTimer: et.fartInterval * Math.random(),
+      fartInterval: Math.max(0.8, et.fartInterval * (1 - (wave - 1) * 0.03)),
+      fartDamage: et.fartDamage * scale,
+      fartSpeed: et.fartSpeed,
+      fartRadius: et.fartRadius,
+      xp: et.xp,
+      stunTimer: 0,
+    });
+  }
+}
+
+// ─── Shooting ─────────────────────────────────────────────────────────────────
+function tryShoot() {
+  if (gameState !== 'playing' || player.stunTimer > 0) return;
+  const ft = FART_TYPES[player.selectedFart];
+  if (player.cooldowns[player.selectedFart] > 0) return;
+
+  const dx   = mouse.x - player.x;
+  const dy   = mouse.y - player.y;
+  const dist = Math.hypot(dx, dy) || 1;
+
+  projectiles.push({
+    x: player.x, y: player.y,
+    vx: (dx / dist) * ft.speed,
+    vy: (dy / dist) * ft.speed,
+    color: ft.color, glowColor: ft.glowColor,
+    emoji: ft.emoji,
+    damage: ft.damage * (1 + (player.level - 1) * 0.06),
+    radius: ft.radius,
+    duration: ft.duration,
+    fromPlayer: true,
+    traveled: 0,
+    maxRange: ft.range,
+    age: 0,
+    ftId: player.selectedFart,
+  });
+
+  player.cooldowns[player.selectedFart] = ft.cooldown;
+  // Slight recoil
+  player.vx -= (dx / dist) * 18;
+  player.vy -= (dy / dist) * 18;
+  spawnFartPuff(player.x, player.y, ft.color, 4);
+}
+
+function enemyShoot(e) {
+  const dx   = player.x - e.x;
+  const dy   = player.y - e.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  projectiles.push({
+    x: e.x, y: e.y,
+    vx: (dx / dist) * e.fartSpeed,
+    vy: (dy / dist) * e.fartSpeed,
+    color: '#c8a020', glowColor: 'rgba(200,160,32,0.5)',
+    emoji: '💨',
+    damage: e.fartDamage,
+    radius: e.fartRadius,
+    duration: 0,
+    fromPlayer: false,
+    traveled: 0,
+    maxRange: 520,
+    age: 0,
+    ftId: -1,
+  });
+  spawnFartPuff(e.x, e.y, '#c8a020', 3);
+}
+
+// ─── Particles ────────────────────────────────────────────────────────────────
+function spawnFartPuff(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x: x + (Math.random()-0.5)*16,
+      y: y + (Math.random()-0.5)*16,
+      vx: (Math.random()-0.5)*90,
+      vy: (Math.random()-0.5)*90 - 25,
+      size: Math.random()*7+3,
+      color, life: 1,
+      type: 'puff'
+    });
+  }
+}
+
+function spawnBurst(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const spd   = 80 + Math.random()*140;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * spd,
+      vy: Math.sin(angle) * spd,
+      size: Math.random()*5+2,
+      color, life: 1,
+      type: 'star'
+    });
+  }
+}
+
+function spawnHit(x, y, color) {
+  for (let i = 0; i < 10; i++) {
+    particles.push({
+      x, y,
+      vx: (Math.random()-0.5)*220,
+      vy: (Math.random()-0.5)*220,
+      size: Math.random()*9+4,
+      color, life: 1,
+      type: 'hit'
+    });
+  }
+}
+
+// ─── Update ───────────────────────────────────────────────────────────────────
+function update(dt) {
+  if (gameState !== 'playing') return;
+
+  // Cooldowns
+  for (let i = 0; i < player.cooldowns.length; i++) {
+    player.cooldowns[i] = Math.max(0, player.cooldowns[i] - dt);
+  }
+
+  // Stink / stun
+  player.stink = Math.max(0, player.stink - 6 * dt);
+  if (player.stunTimer > 0) {
+    player.stunTimer -= dt;
+    player.emoji = '😵';
+  } else {
+    player.emoji = player.hp < player.maxHp * 0.3 ? '😰' : '😏';
+  }
+
+  // Player movement
+  if (player.stunTimer <= 0) {
+    let mx = 0, my = 0;
+    if (keys['a'] || keys['arrowleft'])  mx -= 1;
+    if (keys['d'] || keys['arrowright']) mx += 1;
+    if (keys['w'] || keys['arrowup'])    my -= 1;
+    if (keys['s'] || keys['arrowdown'])  my += 1;
+    const l = Math.hypot(mx, my);
+    if (l > 0) {
+      player.vx += (mx / l) * player.speed * dt * 12;
+      player.vy += (my / l) * player.speed * dt * 12;
+    }
+  }
+  player.vx *= 0.82;
+  player.vy *= 0.82;
+  player.x = clamp(player.x + player.vx * dt, player.size, W - player.size);
+  player.y = clamp(player.y + player.vy * dt, player.size, H - player.size);
+
+  // Between-waves countdown
+  if (betweenWaves) {
+    waveCountdown -= dt;
+    if (waveCountdown <= 0) { betweenWaves = false; spawnWave(); }
+    updateParticles(dt);
+    updateNotifs(dt);
+    return;
+  }
+
+  // Check wave clear
+  if (enemies.length === 0) {
+    wave++;
+    if (wave > MAX_WAVES) { gameState = 'gameover'; return; }
+    betweenWaves  = true;
+    waveCountdown = 3.5;
+    pushNotif(`🎉 Vague ${wave - 1} terminée ! Prochaine dans 4s…`, '#aeff82');
+  }
+
+  // Update enemies
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    if (e.stunTimer > 0) e.stunTimer -= dt;
+    if (e.stunTimer <= 0) {
+      const dx = player.x - e.x, dy = player.y - e.y;
+      const d  = Math.hypot(dx, dy) || 1;
+      if (d > e.size + player.size + 5) {
+        e.vx += (dx / d) * e.speed * dt * 9;
+        e.vy += (dy / d) * e.speed * dt * 9;
+      }
+    }
+    e.vx *= 0.83; e.vy *= 0.83;
+    e.x += e.vx * dt; e.y += e.vy * dt;
+    e.fartTimer -= dt;
+    if (e.fartTimer <= 0 && e.stunTimer <= 0) {
+      enemyShoot(e);
+      e.fartTimer = e.fartInterval;
+    }
+  }
+
+  // Update projectiles
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.traveled += Math.hypot(p.vx * dt, p.vy * dt);
+    p.age += dt;
+
+    if (p.traveled > p.maxRange || outOfBounds(p.x, p.y, 120)) {
+      projectiles.splice(i, 1);
+      continue;
+    }
+
+    let hit = false;
+    if (p.fromPlayer) {
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        const e = enemies[j];
+        if (Math.hypot(p.x - e.x, p.y - e.y) < p.radius + e.size * 0.7) {
+          e.hp -= p.damage;
+          e.stunTimer = 0.25;
+          spawnHit(p.x, p.y, p.color);
+          if (p.duration > 0) {
+            stinkClouds.push({
+              x: p.x, y: p.y, radius: p.radius * 1.6,
+              life: p.duration, maxLife: p.duration,
+              color: p.color, glowColor: p.glowColor,
+              dps: p.damage * 0.3, fromPlayer: true,
+            });
+          }
+          if (e.hp <= 0) {
+            gainXP(e.xp);
+            player.score += e.xp * wave;
+            player.kills++;
+            spawnBurst(e.x, e.y, e.color, 16);
+            enemies.splice(j, 1);
+          }
+          hit = true;
+          break;
+        }
+      }
+    } else {
+      if (Math.hypot(p.x - player.x, p.y - player.y) < p.radius + player.size * 0.75) {
+        player.hp    -= p.damage * 0.5;
+        player.stink += p.damage;
+        if (player.stink >= player.maxStink) {
+          player.stink    = 0;
+          player.stunTimer = 2;
+          pushNotif('😵 Trop de puanteur ! Étourdi !', '#ff6b6b');
+        }
+        spawnHit(p.x, p.y, '#d4a000');
+        hit = true;
+        if (player.hp <= 0) { player.hp = 0; gameState = 'gameover'; }
+      }
+    }
+    if (hit) projectiles.splice(i, 1);
+  }
+
+  // Update stink clouds
+  for (let i = stinkClouds.length - 1; i >= 0; i--) {
+    const sc = stinkClouds[i];
+    sc.life -= dt;
+    if (sc.life <= 0) { stinkClouds.splice(i, 1); continue; }
+    if (sc.fromPlayer) {
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        const e = enemies[j];
+        if (Math.hypot(sc.x - e.x, sc.y - e.y) < sc.radius + e.size) {
+          e.hp -= sc.dps * dt;
+          if (e.hp <= 0) {
+            gainXP(e.xp);
+            player.score += e.xp * wave;
+            player.kills++;
+            spawnBurst(e.x, e.y, e.color, 14);
+            enemies.splice(j, 1);
+          }
+        }
+      }
+    }
+  }
+
+  updateParticles(dt);
+  updateNotifs(dt);
+}
+
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x  += p.vx * dt; p.y += p.vy * dt;
+    p.vy += 25 * dt;
+    p.vx *= 0.95; p.vy *= 0.95;
+    p.life -= dt * 1.4;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function updateNotifs(dt) {
+  for (let i = notifications.length - 1; i >= 0; i--) {
+    notifications[i].life -= dt;
+    if (notifications[i].life <= 0) notifications.splice(i, 1);
+  }
+}
+
+// ─── Draw helpers ─────────────────────────────────────────────────────────────
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function outOfBounds(x, y, margin) {
+  return x < -margin || x > W + margin || y < -margin || y > H + margin;
+}
+
+function drawRoundedBar(x, y, w, h, pct, colorFill, colorBg, radius = 3) {
+  ctx.save();
+  ctx.fillStyle = colorBg;
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, radius); ctx.fill();
+  if (pct > 0) {
+    ctx.fillStyle = colorFill;
+    ctx.beginPath(); ctx.roundRect(x, y, w * pct, h, radius); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCharacter(x, y, size, color, emoji, stunned) {
+  // Shadow
+  ctx.save();
+  ctx.globalAlpha = 0.25;
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.ellipse(x, y + size * 0.85, size * 0.75, size * 0.28, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+
+  // Body glow
+  if (stunned) {
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.25 * Math.sin(Date.now() * 0.012);
+    ctx.shadowColor = '#ff4444';
+    ctx.shadowBlur  = 18;
+    ctx.fillStyle   = '#ff4444';
+    ctx.beginPath();
+    ctx.arc(x, y, size + 4, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Body
+  const grad = ctx.createRadialGradient(x - size*0.3, y - size*0.3, 0, x, y, size);
+  grad.addColorStop(0, lighten(color, 55));
+  grad.addColorStop(1, color);
+  ctx.save();
+  ctx.fillStyle   = grad;
+  ctx.strokeStyle = darken(color, 35);
+  ctx.lineWidth   = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, size, 0, Math.PI*2);
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+
+  // Emoji
+  ctx.save();
+  ctx.font = `${Math.round(size * 0.95)}px serif`;
+  ctx.textAlign    = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(emoji, x, y + 1);
+  ctx.restore();
+}
+
+function lighten(hex, amt) {
+  const n = parseInt(hex.replace('#',''), 16);
+  const r = Math.min(255, (n >> 16) + amt);
+  const g = Math.min(255, ((n >> 8) & 0xff) + amt);
+  const b = Math.min(255, (n & 0xff) + amt);
+  return `rgb(${r},${g},${b})`;
+}
+function darken(hex, amt) {
+  const n = parseInt(hex.replace('#',''), 16);
+  const r = Math.max(0, (n >> 16) - amt);
+  const g = Math.max(0, ((n >> 8) & 0xff) - amt);
+  const b = Math.max(0, (n & 0xff) - amt);
+  return `rgb(${r},${g},${b})`;
+}
+
+// ─── Draw ─────────────────────────────────────────────────────────────────────
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#0d0620');
+  bgGrad.addColorStop(1, '#1a0a2e');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Stars
+  ctx.save();
+  for (const s of bgStars) {
+    ctx.globalAlpha = s.a * (0.5 + 0.5 * Math.sin(Date.now() * 0.001 + s.x));
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Arena grid
+  ctx.save();
+  ctx.strokeStyle = 'rgba(92,47,168,0.18)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= W; x += 55) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 0; y <= H; y += 55) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  ctx.restore();
+
+  if (gameState === 'title') { drawTitle(); return; }
+
+  // Stink clouds
+  for (const sc of stinkClouds) {
+    const a = (sc.life / sc.maxLife) * 0.42;
+    ctx.save();
+    ctx.globalAlpha = a;
+    const cg = ctx.createRadialGradient(sc.x, sc.y, 0, sc.x, sc.y, sc.radius);
+    cg.addColorStop(0.2, sc.color);
+    cg.addColorStop(1, 'transparent');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(sc.x, sc.y, sc.radius, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Particles
+  ctx.save();
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life) * 0.85;
+    ctx.fillStyle   = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, Math.max(0.1, p.size * p.life), 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Projectiles
+  for (const p of projectiles) {
+    ctx.save();
+    ctx.globalAlpha = 0.7 + Math.sin(p.age * 12) * 0.15;
+    // Glow
+    ctx.shadowColor = p.glowColor;
+    ctx.shadowBlur  = 16;
+    const pg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.radius);
+    pg.addColorStop(0, 'rgba(255,255,255,0.85)');
+    pg.addColorStop(0.4, p.color);
+    pg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur  = 0;
+    ctx.font = `${Math.round(p.radius * 1.0)}px serif`;
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(p.emoji, p.x, p.y);
+    ctx.restore();
+  }
+
+  // Enemies
+  for (const e of enemies) {
+    drawCharacter(e.x, e.y, e.size, e.color, e.emoji, e.stunTimer > 0);
+    // HP bar
+    const bw = e.size * 2.2;
+    drawRoundedBar(e.x - bw/2, e.y - e.size - 10, bw, 5,
+      e.hp / e.maxHp,
+      e.hp/e.maxHp > 0.5 ? '#4caf50' : e.hp/e.maxHp > 0.25 ? '#ff9800' : '#f44336',
+      '#2a1a3a');
+  }
+
+  // Player stink aura
+  if (player.stink > 0) {
+    const sr = player.stink / player.maxStink;
+    ctx.save();
+    ctx.globalAlpha = sr * 0.35;
+    const ag = ctx.createRadialGradient(player.x, player.y, player.size, player.x, player.y, player.size * 2.5 + sr * 20);
+    ag.addColorStop(0, '#c8a84b');
+    ag.addColorStop(1, 'transparent');
+    ctx.fillStyle = ag;
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, player.size * 2.5 + sr * 20, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawCharacter(player.x, player.y, player.size, player.color, player.emoji, player.stunTimer > 0);
+
+  // Aim line
+  if (gameState === 'playing') {
+    const ft = FART_TYPES[player.selectedFart];
+    ctx.save();
+    ctx.globalAlpha    = 0.35;
+    ctx.strokeStyle    = ft.color;
+    ctx.lineWidth      = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(player.x, player.y);
+    ctx.lineTo(mouse.x, mouse.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  drawHUD();
+
+  if (betweenWaves) drawBetweenWaves();
+  if (gameState === 'gameover') drawGameOver();
+
+  drawNotifications();
+}
+
+// ─── HUD ─────────────────────────────────────────────────────────────────────
+function drawHUD() {
+  // Panel BG left
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,4,25,0.7)';
+  ctx.beginPath(); ctx.roundRect(8, 8, 210, 100, 7); ctx.fill();
+  ctx.restore();
+
+  // Level
+  ctx.save();
+  ctx.fillStyle = '#a07fe0';
+  ctx.font = 'bold 13px Segoe UI';
+  ctx.textAlign = 'left';
+  ctx.fillText(`NIVEAU ${player.level}`, 16, 28);
+  ctx.restore();
+
+  // HP bar
+  drawRoundedBar(16, 33, 190, 11,
+    player.hp / player.maxHp,
+    player.hp/player.maxHp > 0.5 ? '#4caf50' : player.hp/player.maxHp > 0.25 ? '#ff9800' : '#f44336',
+    '#2a1a3a', 4);
+  ctx.save();
+  ctx.fillStyle    = '#eee';
+  ctx.font         = '9px Segoe UI';
+  ctx.textAlign    = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`❤️ ${Math.ceil(player.hp)} / ${player.maxHp}`, 111, 39);
+  ctx.restore();
+
+  // XP bar
+  drawRoundedBar(16, 50, 190, 8,
+    player.xp / player.xpToNext, '#9c27b0', '#2a1a3a', 3);
+  ctx.save();
+  ctx.fillStyle = '#ccc'; ctx.font = '9px Segoe UI';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(`XP ${player.xp} / ${player.xpToNext}`, 111, 54);
+  ctx.restore();
+
+  // Stink meter
+  const stinkPct = player.stink / player.maxStink;
+  const stinkCol = `hsl(${Math.round(55 - stinkPct*55)}, 100%, 50%)`;
+  drawRoundedBar(16, 64, 190, 8, stinkPct, stinkCol, '#2a1a3a', 3);
+  ctx.save();
+  ctx.fillStyle = '#ccc'; ctx.font = '9px Segoe UI';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(`💩 Puanteur ${Math.ceil(player.stink)} / ${player.maxStink}`, 111, 68);
+  ctx.restore();
+
+  // Score / wave right panel
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,4,25,0.7)';
+  ctx.beginPath(); ctx.roundRect(W - 165, 8, 157, 70, 7); ctx.fill();
+  ctx.fillStyle    = '#ffd700';
+  ctx.font         = 'bold 15px Segoe UI';
+  ctx.textAlign    = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(`Vague ${wave} / ${MAX_WAVES}`, W - 14, 30);
+  ctx.fillStyle = '#fff';
+  ctx.font = '13px Segoe UI';
+  ctx.fillText(`Score: ${player.score}`, W - 14, 50);
+  ctx.fillStyle = '#aaa';
+  ctx.font = '11px Segoe UI';
+  ctx.fillText(`Kills: ${player.kills}`, W - 14, 68);
+  ctx.restore();
+
+  // Ability bar
+  const barW  = FART_TYPES.length * 68 + 14;
+  const barX  = W/2 - barW/2;
+  const barY  = H - 75;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,4,25,0.8)';
+  ctx.beginPath(); ctx.roundRect(barX - 4, barY - 4, barW + 8, 78, 8); ctx.fill();
+  ctx.restore();
+
+  for (let i = 0; i < FART_TYPES.length; i++) {
+    const ft    = FART_TYPES[i];
+    const bx    = barX + 7 + i * 68;
+    const by    = barY + 2;
+    const bw    = 58, bh = 60;
+    const sel   = i === player.selectedFart;
+    const unlk  = player.level >= ft.unlockLevel;
+
+    ctx.save();
+    ctx.fillStyle   = sel ? 'rgba(92,47,168,0.85)' : 'rgba(30,15,55,0.85)';
+    if (!unlk) ctx.fillStyle = 'rgba(10,5,20,0.85)';
+    ctx.strokeStyle = sel ? '#a07fe0' : (unlk ? '#4a2a7a' : '#2a1a3a');
+    ctx.lineWidth   = sel ? 2 : 1;
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 5); ctx.fill(); ctx.stroke();
+
+    if (unlk) {
+      // Cooldown overlay
+      const cd = player.cooldowns[i];
+      if (cd > 0) {
+        const cdPct = cd / ft.cooldown;
+        ctx.globalAlpha = 0.62;
+        ctx.fillStyle   = '#000';
+        ctx.beginPath();
+        ctx.roundRect(bx, by + bh * (1 - cdPct), bw, bh * cdPct, 5);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.font = '24px serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ft.emoji, bx + bw/2, by + 22);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 11px Segoe UI';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(ft.key, bx + bw/2, by + 40);
+      ctx.fillStyle = '#aaa'; ctx.font = '8px Segoe UI';
+      ctx.fillText(ft.name.slice(0, 7), bx + bw/2, by + 54);
+    } else {
+      ctx.font = '20px serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#444';
+      ctx.fillText('🔒', bx + bw/2, by + 22);
+      ctx.fillStyle = '#555'; ctx.font = '9px Segoe UI';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText(`Niv.${ft.unlockLevel}`, bx + bw/2, by + 48);
+    }
+    ctx.restore();
+  }
+
+  // Controls hint
+  ctx.save();
+  ctx.fillStyle    = 'rgba(180,180,180,0.45)';
+  ctx.font         = '10px Segoe UI';
+  ctx.textAlign    = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('WASD: Déplacer  |  Clic / Espace: Péter  |  1-6: Choisir type de pet', W/2, H - 4);
+  ctx.restore();
+}
+
+// ─── Between waves overlay ────────────────────────────────────────────────────
+function drawBetweenWaves() {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.beginPath(); ctx.roundRect(W/2-210, H/2-55, 420, 110, 12); ctx.fill();
+  ctx.fillStyle    = '#aeff82';
+  ctx.font         = 'bold 28px Segoe UI';
+  ctx.textAlign    = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(`🎉  Vague ${wave - 1} terminée !`, W/2, H/2 - 10);
+  ctx.fillStyle = '#fff';
+  ctx.font = '20px Segoe UI';
+  ctx.fillText(`Vague ${wave} dans ${Math.ceil(waveCountdown)} s…`, W/2, H/2 + 30);
+  ctx.restore();
+}
+
+// ─── Game-over screen ─────────────────────────────────────────────────────────
+function drawGameOver() {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.88)';
+  ctx.fillRect(0, 0, W, H);
+
+  const won = wave > MAX_WAVES;
+
+  if (won) {
+    ctx.fillStyle = '#ffd700';
+    ctx.font = 'bold 50px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('🏆  VICTOIRE  🏆', W/2, H/2 - 110);
+    ctx.fillStyle = '#aeff82';
+    ctx.font = '22px Segoe UI';
+    ctx.fillText('Tu as survécu aux 20 vagues sans te faire péter dessus !', W/2, H/2 - 65);
+  } else {
+    ctx.fillStyle = '#f44336';
+    ctx.font = 'bold 48px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('💨  GAME OVER  💨', W/2, H/2 - 110);
+    ctx.fillStyle = '#ff9800';
+    ctx.font = '22px Segoe UI';
+    ctx.fillText('Tu t\'es fait péter dessus… dommage !', W/2, H/2 - 65);
+  }
+
+  ctx.fillStyle = '#eee'; ctx.font = '20px Segoe UI';
+  ctx.fillText(`Score final : ${player.score}`,     W/2, H/2 - 20);
+  ctx.fillText(`Niveau atteint : ${player.level}`,  W/2, H/2 + 15);
+  ctx.fillText(`Vague atteinte : ${Math.min(wave - (won ? 1 : 0), MAX_WAVES)} / ${MAX_WAVES}`, W/2, H/2 + 50);
+  ctx.fillText(`Kills : ${player.kills}`,            W/2, H/2 + 85);
+
+  // Restart button
+  ctx.fillStyle   = '#5c2fa8';
+  ctx.strokeStyle = '#a07fe0';
+  ctx.lineWidth   = 2;
+  ctx.beginPath(); ctx.roundRect(W/2 - 110, H/2 + 120, 220, 45, 10); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 20px Segoe UI';
+  ctx.fillText('Rejouer', W/2, H/2 + 148);
+
+  ctx.restore();
+}
+
+// ─── Title screen ─────────────────────────────────────────────────────────────
+function drawTitle() {
+  ctx.save();
+
+  // Title
+  ctx.shadowColor = '#c8a84b'; ctx.shadowBlur = 30;
+  ctx.fillStyle   = '#ffd700';
+  ctx.font        = 'bold 58px Segoe UI';
+  ctx.textAlign   = 'center';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText('💨  FART BATTLE  💨', W/2, H/2 - 130);
+  ctx.shadowBlur = 0;
+
+  ctx.fillStyle = '#a07fe0';
+  ctx.font      = '20px Segoe UI';
+  ctx.fillText('ARENA', W/2, H/2 - 95);
+
+  // Subtitle
+  ctx.fillStyle = '#ccc';
+  ctx.font = '16px Segoe UI';
+  ctx.fillText('Pète sur les ennemis avant qu\'ils te pètent dessus !', W/2, H/2 - 40);
+
+  // Info boxes
+  const rows = [
+    ['💨', 'Classique (Niv. 1)',   'Solide et fiable'],
+    ['💣', 'Méga Pet (Niv. 3)',    'Gros dégâts, lent'],
+    ['☠️', 'SBD (Niv. 5)',         'Rapide et silencieux'],
+    ['🌫️', 'Nuage (Niv. 8)',       'Laisse un nuage persistant'],
+    ['🚀', 'Turbo (Niv. 12)',      'Rafale de pets'],
+    ['☢️', 'Atomique (Niv. 20)',   'Arme absolue'],
+  ];
+  ctx.font = '13px Segoe UI';
+  for (let i = 0; i < rows.length; i++) {
+    const col = Math.floor(i / 3);
+    const row = i % 3;
+    const bx  = W/2 - 290 + col * 280;
+    const by  = H/2 + (row * 30) - 15;
+    ctx.fillStyle = 'rgba(92,47,168,0.3)';
+    ctx.beginPath(); ctx.roundRect(bx - 5, by - 15, 270, 24, 5); ctx.fill();
+    ctx.fillStyle = '#eee';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${rows[i][0]}  ${rows[i][1]}`, bx, by);
+    ctx.fillStyle = '#999';
+    ctx.fillText(`— ${rows[i][2]}`, bx + 165, by);
+  }
+
+  // Controls
+  ctx.fillStyle = '#bbb'; ctx.font = '14px Segoe UI';
+  ctx.textAlign = 'center';
+  ctx.fillText('WASD pour bouger  ·  Clic / Espace pour péter  ·  1-6 pour choisir', W/2, H/2 + 120);
+
+  // Start button
+  ctx.fillStyle   = '#5c2fa8';
+  ctx.strokeStyle = '#a07fe0';
+  ctx.lineWidth   = 2.5;
+  ctx.beginPath(); ctx.roundRect(W/2 - 130, H/2 + 140, 260, 52, 12); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 22px Segoe UI';
+  ctx.fillText('Commencer la bataille 💨', W/2, H/2 + 172);
+
+  ctx.restore();
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+function drawNotifications() {
+  let y = 110;
+  for (let i = notifications.length - 1; i >= 0; i--) {
+    const n = notifications[i];
+    const a = Math.min(1, n.life * 2);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle   = 'rgba(10,4,25,0.8)';
+    ctx.textAlign   = 'center';
+    const tw = ctx.measureText(n.text).width;
+    ctx.beginPath(); ctx.roundRect(W/2 - tw/2 - 14, y - 16, tw + 28, 26, 7); ctx.fill();
+    ctx.fillStyle    = n.color;
+    ctx.font         = 'bold 13px Segoe UI';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(n.text, W/2, y - 3);
+    ctx.restore();
+    y += 32;
+  }
+}
+
+// ─── Game loop ────────────────────────────────────────────────────────────────
+gameState = 'title';
+
+function loop(ts) {
+  const dt = Math.min((ts - lastTs) / 1000, 0.06);
+  lastTs = ts;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
