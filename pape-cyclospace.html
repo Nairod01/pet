@@ -165,6 +165,39 @@
   }
   .stats dt { color: var(--muted); }
   .stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .over { justify-content: flex-start; gap: calc(var(--u) * 3.5); }
+  .summary { text-wrap: balance; font-size: calc(var(--u) * 8); line-height: 1; margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .summary b { color: var(--ink); font-weight: 400; }
+  .map { width: 100%; height: auto; aspect-ratio: 16 / 10; max-width: 100%; flex: none; border-radius: calc(var(--u) * 2); }
+  .board { width: 100%; text-align: left; font-size: calc(var(--u) * 8); line-height: 1; }
+  .board-head { display: flex; align-items: center; gap: calc(var(--u) * 3); margin-bottom: calc(var(--u) * 2); }
+  .board-head .px { font-size: calc(var(--u) * 5.5); color: var(--gold); letter-spacing: 0.06em; margin-right: auto; }
+  .board-head label { color: var(--muted); }
+  #nameInput {
+    width: calc(var(--u) * 58);
+    font: inherit;
+    background: #05070d;
+    color: var(--ink);
+    border: 1px solid #3a4460;
+    border-radius: calc(var(--u) * 1);
+    padding: calc(var(--u) * 0.5) calc(var(--u) * 2);
+  }
+  #nameInput:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+  #boardList { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(var(--u) * 1); }
+  #boardList li {
+    display: grid;
+    grid-template-columns: calc(var(--u) * 7) 1fr auto auto;
+    gap: calc(var(--u) * 3);
+    align-items: baseline;
+    padding: calc(var(--u) * 1) calc(var(--u) * 2);
+    border-radius: calc(var(--u) * 1);
+    font-variant-numeric: tabular-nums;
+  }
+  #boardList li.me { background: rgba(242, 194, 48, 0.16); color: var(--gold); }
+  #boardList .rk { color: var(--muted); }
+  #boardList .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #boardList .tm { color: var(--muted); }
+  #boardList .empty { color: var(--muted); display: block; }
   .copy-msg { font-size: calc(var(--u) * 7); color: var(--gold); margin: 0; min-height: 1em; }
   #shareText {
     width: 100%;
@@ -253,10 +286,10 @@
   <div id="fx"></div>
 
   <section class="screen" id="titleScreen">
-    <p class="eyebrow">Montrouge → Notre-Dame</p>
+    <p class="eyebrow">Boutique du Futur → Notre-Dame</p>
     <h1>Le Pape en Cyclospace</h1>
     <canvas class="hero-sprite" id="heroSprite"></canvas>
-    <p class="lead">Le Saint-Père pédale jusqu'au parvis. Ramasse les cloches, esquive Paris.</p>
+    <p class="lead">Départ du 18 rue Périer à Montrouge, arrivée sur le parvis de Notre-Dame. Le plus vite possible.</p>
     <div class="legend" id="legend"></div>
     <button class="btn" id="playBtn" type="button">Jouer</button>
     <p class="hint">Mobile : glisse ton doigt · Ordi : flèches</p>
@@ -270,25 +303,26 @@
     <button class="btn" id="resumeBtn" type="button">Reprendre</button>
   </section>
 
-  <section class="screen" id="overScreen" hidden>
-    <p class="eyebrow">Fin de la tournée</p>
+  <section class="screen over" id="overScreen" hidden>
+    <p class="eyebrow" id="overEyebrow">Fin de la tournée</p>
     <h2 id="overTitle">Amen.</h2>
     <div class="score-big" id="overScore">0</div>
-    <p class="best" id="bestOver"></p>
-    <dl class="stats">
-      <dt>Arrivé à</dt><dd id="stZone">Montrouge</dd>
-      <dt>Cloches</dt><dd id="stBells">0</dd>
-      <dt>Anges</dt><dd id="stAngels">0</dd>
-      <dt>Jetons Stilic</dt><dd id="stStilic">0</dd>
-      <dt>Niveau</dt><dd id="stLevel">1</dd>
-      <dt>Distance</dt><dd id="stDist">0 m</dd>
-    </dl>
+    <p class="summary" id="overSummary"></p>
+    <canvas class="map" id="mapCv" aria-label="Plan du trajet parcouru"></canvas>
     <div class="btn-row">
       <button class="btn" id="againBtn" type="button">Rejouer</button>
       <button class="btn ghost" id="copyBtn" type="button">Copier mon score</button>
     </div>
     <p class="copy-msg" id="copyMsg" aria-live="polite"></p>
     <textarea id="shareText" rows="3" readonly hidden></textarea>
+    <div class="board">
+      <div class="board-head">
+        <span class="px">Top 5</span>
+        <label for="nameInput">Pseudo</label>
+        <input id="nameInput" type="text" maxlength="14" autocomplete="nickname" placeholder="Pape anonyme">
+      </div>
+      <ol id="boardList"></ol>
+    </div>
   </section>
 </div>
 
@@ -297,7 +331,7 @@
   // ---------- Setup ----------
   const W = 180, H = 320, ROAD_L = 26, ROAD_R = 154;
   const MPP = 0.5;              // metres per pixel
-  const ROUTE_LEN = 5600;       // metres per tour
+  const FINISH_M = 5600;        // parvis de Notre-Dame
   const stage = document.getElementById('stage');
   const cv = document.getElementById('game');
   const ctx = cv.getContext('2d');
@@ -310,20 +344,22 @@
   fitUnit();
 
   // ---------- Route (real itinerary) ----------
+  // px/py: position on the end-screen map (0..1, north up)
   const ROUTE = [
-    { m: 0,    name: 'MONTROUGE', arr: 'Hauts-de-Seine', kind: 'mont', sign: 'city' },
-    { m: 500,  name: "Avenue du Général Leclerc", arr: "14e Arrt · Porte d'Orléans", stop: "Porte d'Orléans", kind: 'paris' },
-    { m: 1400, name: 'Avenue du Général Leclerc', arr: '14e Arrt · Alésia', stop: 'Alésia', kind: 'paris' },
-    { m: 2200, name: 'Place Denfert-Rochereau', arr: '14e Arrt', stop: 'Denfert-Rochereau', kind: 'paris', manif: true, shout: 'Départ de manif !' },
-    { m: 2900, name: "Avenue de l'Observatoire", arr: '6e Arrt', stop: 'Observatoire', kind: 'paris' },
-    { m: 3700, name: 'Boulevard Saint-Michel', arr: '6e Arrt · Luxembourg', stop: 'Luxembourg', kind: 'paris', tourists: true },
-    { m: 4400, name: 'Place Saint-Michel', arr: '5e Arrt', stop: 'Saint-Michel', kind: 'paris', tourists: true },
-    { m: 5000, name: 'Pont Saint-Michel', arr: 'La Seine', stop: 'la Seine', kind: 'pont' },
-    { m: 5200, name: 'Parvis Notre-Dame · Place Jean-Paul-II', arr: '4e Arrt', stop: 'Notre-Dame', kind: 'nd' },
+    { m: 0,    name: 'Rue Périer', arr: 'Montrouge · La Boutique du Futur', stop: 'la Boutique du Futur', kind: 'mont', sign: 'city', px: 0.36, py: 0.93 },
+    { m: 250,  name: 'Avenue Aristide-Briand', arr: 'Montrouge', stop: 'Aristide-Briand', kind: 'mont', sign: 'city', px: 0.42, py: 0.88 },
+    { m: 650,  name: 'Avenue du Général Leclerc', arr: "14e Arrt · Porte d'Orléans", stop: "Porte d'Orléans", kind: 'paris', px: 0.45, py: 0.8 },
+    { m: 1450, name: 'Avenue du Général Leclerc', arr: '14e Arrt · Alésia', stop: 'Alésia', kind: 'paris', px: 0.46, py: 0.68 },
+    { m: 2250, name: 'Place Denfert-Rochereau', arr: '14e Arrt', stop: 'Denfert-Rochereau', kind: 'paris', manif: true, shout: 'Départ de manif !', px: 0.49, py: 0.55 },
+    { m: 2950, name: "Avenue de l'Observatoire", arr: '6e Arrt', stop: 'Observatoire', kind: 'paris', px: 0.51, py: 0.44 },
+    { m: 3700, name: 'Boulevard Saint-Michel', arr: '6e Arrt · Luxembourg', stop: 'Luxembourg', kind: 'paris', tourists: true, px: 0.53, py: 0.33 },
+    { m: 4400, name: 'Place Saint-Michel', arr: '5e Arrt', stop: 'Saint-Michel', kind: 'paris', tourists: true, px: 0.56, py: 0.22 },
+    { m: 5000, name: 'Pont Saint-Michel', arr: 'La Seine', stop: 'la Seine', kind: 'pont', px: 0.58, py: 0.16 },
+    { m: 5250, name: 'Parvis Notre-Dame · Place Jean-Paul-II', arr: '4e Arrt', stop: 'Notre-Dame', kind: 'nd', px: 0.63, py: 0.1 },
   ];
-  ROUTE[0].stop = 'Montrouge';
+  const MAP_END = { m: FINISH_M, px: 0.66, py: 0.07 };
   function zoneIndexAt(m) {
-    const mm = ((m % ROUTE_LEN) + ROUTE_LEN) % ROUTE_LEN;
+    const mm = Math.max(0, m);
     let i = 0;
     for (let k = 0; k < ROUTE.length; k++) if (mm >= ROUTE[k].m) i = k;
     return i;
@@ -580,7 +616,7 @@
       player: { x: 82, y: 250, w: 16, h: 22 },
       ents: [], pops: [], nextEvent: 120,
       inv: 0, shield: 0, boost: 0, stilics: 0, slide: 0, shake: 0, level: 1,
-      zoneIdx: 0, tour: 0, ndDone: false,
+      zoneIdx: 0, introT: 0, finishT: 0, won: false, finishTime: 0,
     };
   }
   let demo = newGame(); // background scroll on title screen
@@ -591,7 +627,7 @@
   function currentZone(game) { return ROUTE[zoneIndexAt((game.dist + H) * MPP)]; }
 
   // Difficulty grows with total distance (never resets between tours)
-  function difficulty() { return Math.min(1, g.dist * MPP / 11000); }
+  function difficulty() { return Math.min(1, g.dist * MPP / 5200); }
 
   function spawnEvent() {
     const z = currentZone(g);
@@ -688,7 +724,7 @@
   function update(dt) {
     g.t += dt;
     const totalM = g.dist * MPP;
-    const base = Math.min(215, 70 + totalM / 55);
+    const base = Math.min(205, 70 + totalM / 42);
     g.scroll = g.boost > 0 ? base * 1.75 + 40 : base;
 
     // Player movement
@@ -716,7 +752,6 @@
 
     // Zone changes (measured at the player)
     const m = (g.dist + (H - p.y)) * MPP;
-    const tour = Math.floor(m / ROUTE_LEN);
     const zi = zoneIndexAt(m);
     const level = 1 + Math.floor(m / 800);
     if (level !== g.level) {
@@ -724,25 +759,20 @@
       shout(`Niveau ${level} ! Ça accélère`);
       sfx.level();
     }
-    if (tour !== g.tour) {
-      g.tour = tour; g.ndDone = false;
-      shout(`${tour + 1}e tournée !`);
-    }
+    if (m >= FINISH_M) { finish(); return; }
     if (zi !== g.zoneIdx) {
       g.zoneIdx = zi;
       const z = ROUTE[zi];
       showPlaque(z);
-      if (z.kind === 'nd' && !g.ndDone) {
-        g.ndDone = true; g.bonus += 500; sfx.nd();
-        shout('Bénédiction ! +500');
-      } else if (z.shout) shout(z.shout);
+      if (z.shout) shout(z.shout);
     }
 
     // Spawning
     g.nextEvent -= g.scroll * dt;
-    if (g.nextEvent <= 0) {
+    const nearFinish = (g.dist + H) * MPP > FINISH_M - 40;
+    if (g.nextEvent <= 0 && !nearFinish) {
       const used = spawnEvent();
-      const gap = Math.max(22, 68 - totalM / 110);
+      const gap = Math.max(22, 68 - totalM / 95);
       g.nextEvent = used + gap * rnd(0.7, 1.3);
     }
 
@@ -761,6 +791,36 @@
 
     for (const pp of g.pops) { pp.t += dt; pp.y -= 18 * dt; }
     g.pops = g.pops.filter(pp => pp.t < 0.9);
+  }
+
+  function finish() {
+    state = 'finish';
+    g.won = true;
+    g.finishTime = g.t;
+    g.boost = 0; setMusicRate(1);
+    const timeBonus = Math.max(0, Math.round((150 - g.t) * 10));
+    g.bonus += 500 + timeBonus;
+    g.ents = g.ents.filter(e => e.good);
+    sfx.nd();
+    shout('Notre-Dame ! +' + (500 + timeBonus));
+  }
+
+  function updateIntro(dt) {
+    const before = g.introT;
+    g.introT += dt;
+    const marks = [[0.15, '3'], [1.05, '2'], [1.95, '1'], [2.85, 'Pédalez !']];
+    for (const [t, str] of marks) {
+      if (before < t && g.introT >= t) { shout(str); tone(str === 'Pédalez !' ? 880 : 440, 0.18, 'square', 0.06); }
+    }
+    if (g.introT >= 2.85) { state = 'play'; g.facadeT = 0; setTimeout(() => { if (state === 'play') showPlaque(ROUTE[0]); }, 700); }
+  }
+
+  function updateFinish(dt) {
+    g.finishT += dt;
+    for (const pp of g.pops) { pp.t += dt; pp.y -= 18 * dt; }
+    g.pops = g.pops.filter(pp => pp.t < 0.9);
+    if (g.finishT > 0.9 && g.finishT - dt <= 0.9) shout('Mission accomplie !');
+    if (g.finishT >= 2.4) gameOver();
   }
 
   function pop(str, x, y, color) { g.pops.push({ str, x, y, color, t: 0 }); }
@@ -793,8 +853,134 @@
   function drawWorld(game) {
     const d = game.dist;
     const r0 = Math.floor(d / 16), r1 = Math.floor((d + H) / 16) + 1;
-    for (let r = r0; r <= r1; r++) drawRow(r, Math.round(H - (r + 1) * 16 + d));
-    for (let r = r0 - 1; r <= r1; r++) drawDecor(r, Math.round(H - (r + 1) * 16 + d));
+    const lastRow = Math.floor(FINISH_M / MPP / 16);
+    for (let r = r0; r <= Math.min(r1, lastRow); r++) drawRow(r, Math.round(H - (r + 1) * 16 + d));
+    for (let r = r0 - 1; r <= Math.min(r1, lastRow); r++) drawDecor(r, Math.round(H - (r + 1) * 16 + d));
+    const ndBase = Math.round(H - (FINISH_M / MPP - d));
+    if (ndBase > -10) drawNotreDame(ndBase);
+  }
+
+  // Pointed gothic arch, filled from `top` to `bottom`
+  function arch(x, top, w, bottom) {
+    const half = Math.floor(w / 2);
+    for (let k = 0; k < half; k++) ctx.fillRect(x + half - k - 1, top + k, (k + 1) * 2 + (w % 2), 1);
+    ctx.fillRect(x, top + half, w, Math.max(0, bottom - top - half));
+  }
+
+  function drawNotreDame(b) {
+    const stone = '#dccfa9', shade = '#bfae84', dark = '#2e2a3a', line = '#a8966c';
+    // sky
+    ctx.fillStyle = '#9cc7e3'; ctx.fillRect(0, b - 400, W, 400);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(12, b - 190, 22, 3); ctx.fillRect(18, b - 193, 10, 3);
+    ctx.fillRect(132, b - 205, 26, 3); ctx.fillRect(140, b - 208, 12, 3);
+    // spire (rebuilt 2024) behind the facade
+    ctx.fillStyle = '#5b606e';
+    for (let k = 0; k < 60; k++) { const w = 1 + Math.floor(k / 10); ctx.fillRect(90 - Math.floor(w / 2), b - 162 + k, w, 1); }
+    ctx.fillStyle = '#f2c230'; ctx.fillRect(89, b - 165, 2, 3);
+    // body
+    ctx.fillStyle = stone;
+    ctx.fillRect(22, b - 140, 42, 140);      // left tower
+    ctx.fillRect(116, b - 140, 42, 140);     // right tower
+    ctx.fillRect(64, b - 104, 52, 104);      // centre
+    ctx.fillStyle = shade;
+    ctx.fillRect(22, b - 140, 42, 3); ctx.fillRect(116, b - 140, 42, 3);
+    ctx.fillRect(62, b - 140, 2, 140); ctx.fillRect(116, b - 140, 2, 140);
+    ctx.fillRect(22, b - 62, 136, 2); ctx.fillRect(22, b - 100, 136, 2);
+    // tower louvres (twin lancets)
+    ctx.fillStyle = dark;
+    for (const tx of [26, 120]) { arch(tx + 4, b - 134, 7, b - 106); arch(tx + 23, b - 134, 7, b - 106); }
+    // gallery between towers
+    for (let x = 66; x < 114; x += 5) arch(x, b - 112, 3, b - 104);
+    // rose window
+    const rx = 90, ry = b - 80;
+    ctx.fillStyle = line; ctx.beginPath(); ctx.arc(rx, ry, 16, 0, Math.PI * 2); ctx.fill();
+    const glass = ['#2a4aa8', '#b3303a', '#6a3aa0', '#2a4aa8', '#e0b12a'];
+    for (let y = -14; y <= 14; y++) for (let x = -14; x <= 14; x++) {
+      const d2 = Math.hypot(x, y);
+      if (d2 > 14) continue;
+      const ang = Math.atan2(y, x);
+      const spoke = Math.abs(Math.sin(ang * 8)) < 0.18;
+      ctx.fillStyle = d2 < 3 ? '#e0b12a' : spoke ? line : glass[(Math.floor(d2 / 3) + (ang > 0 ? 1 : 0)) % glass.length];
+      ctx.fillRect(rx + x, ry + y, 1, 1);
+    }
+    // side windows at rose level
+    ctx.fillStyle = dark; arch(36, b - 94, 14, b - 68); arch(130, b - 94, 14, b - 68);
+    // gallery of kings
+    for (let x = 24; x < 156; x += 5) arch(x, b - 58, 3, b - 50);
+    // three portals
+    ctx.fillStyle = line; arch(74, b - 48, 32, b); arch(28, b - 42, 28, b); arch(124, b - 42, 28, b);
+    ctx.fillStyle = dark; arch(77, b - 44, 26, b); arch(31, b - 38, 22, b); arch(127, b - 38, 22, b);
+    ctx.fillStyle = '#e0b12a';
+    ctx.fillRect(89, b - 34, 2, 10); ctx.fillRect(86, b - 31, 8, 2);   // cross on the central door
+    // bells swinging in the towers during the finish
+    if (state === 'finish' || state === 'over') {
+      const sw = Math.floor(performance.now() / 200) % 2;
+      ctx.drawImage(S.bell, 38 + sw * 2, b - 128); ctx.drawImage(S.bell, 132 - sw * 2, b - 128);
+    }
+  }
+
+  // Front view of La Boutique du Futur (18 rue Périer), shown during the countdown
+  function drawBoutique(fy) {
+    ctx.fillStyle = '#e6d9bd'; ctx.fillRect(0, fy, W, 122);
+    // upper floor windows
+    for (const wx of [58, 112]) {
+      ctx.fillStyle = '#f6f2e8'; ctx.fillRect(wx - 1, fy + 1, 16, 12);
+      ctx.fillStyle = '#39485a'; ctx.fillRect(wx + 1, fy + 3, 12, 10);
+      ctx.fillStyle = '#6f86a0'; ctx.fillRect(wx + 7, fy + 3, 1, 10);
+    }
+    // aluminium checker plate
+    ctx.fillStyle = '#b7bac1'; ctx.fillRect(6, fy + 14, 132, 96);
+    ctx.fillStyle = '#d9dce2';
+    for (let y = 0; y < 96; y += 3) for (let x = (y / 3) % 2 ? 1 : 2; x < 132; x += 4) ctx.fillRect(6 + x, fy + 14 + y, 1, 1);
+    // silver plane sculpture on the roof
+    ctx.fillStyle = '#9ea3ad'; ctx.fillRect(66, fy + 9, 26, 3); ctx.fillRect(74, fy + 5, 4, 8); ctx.fillRect(86, fy + 6, 3, 4);
+    ctx.fillStyle = '#d6d9de'; ctx.fillRect(68, fy + 9, 20, 1);
+    // red sign
+    ctx.font = '8px Silkscreen, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillStyle = '#7a1c16'; ctx.fillText('LA BOUTIQUE', 73, fy + 17); ctx.fillText('DU FUTUR', 73, fy + 26);
+    ctx.fillStyle = '#d0342b'; ctx.fillText('LA BOUTIQUE', 72, fy + 16); ctx.fillText('DU FUTUR', 72, fy + 25);
+    // black band with hazard stripes
+    ctx.fillStyle = '#16161d'; ctx.fillRect(9, fy + 36, 126, 13);
+    for (let x = 9; x < 135; x += 4) { ctx.fillStyle = '#f2c230'; ctx.fillRect(x, fy + 36, 2, 1); ctx.fillRect(x + 2, fy + 48, 2, 1); }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f2c230'; ctx.fillText('FUTUR', 12, fy + 38);
+    ctx.fillStyle = '#f6f2e8'; ctx.fillText('INVENTIONS', 58, fy + 38);
+    // shop window
+    ctx.fillStyle = '#4a3222'; ctx.fillRect(10, fy + 51, 90, 30);
+    ctx.fillStyle = '#ffd27a';
+    for (let x = 16; x < 98; x += 12) ctx.fillRect(x, fy + 53, 2, 2);
+    const objs = ['#d8413a', '#f6f2e8', '#3a8ad8', '#f2c230', '#8fd14f', '#c9ced8'];
+    for (let i = 0; i < 14; i++) {
+      ctx.fillStyle = objs[i % objs.length];
+      const ox = 13 + ((hh(i * 13) * 82) | 0), oh = 3 + ((hh(i * 7) * 7) | 0);
+      ctx.fillRect(ox, fy + 79 - oh, 3 + (i % 3), oh);
+    }
+    ctx.fillStyle = '#f6f2e8'; ctx.fillRect(38, fy + 58, 11, 2); ctx.fillRect(40, fy + 56, 7, 2); ctx.fillRect(43, fy + 60, 1, 10); // umbrella
+    ctx.fillStyle = '#9ec7d8'; ctx.fillRect(70, fy + 62, 5, 6); ctx.fillRect(69, fy + 68, 7, 5);                            // mannequin head
+    // lower black panel with globe lamps
+    ctx.fillStyle = '#1a1a1f'; ctx.fillRect(10, fy + 82, 90, 26);
+    ctx.fillStyle = '#2c2c33';
+    for (let y = 84; y < 107; y += 3) for (let x = 12 + (y % 2); x < 99; x += 3) ctx.fillRect(x, fy + y, 1, 1);
+    ctx.fillStyle = '#f6f2e8';
+    for (const lx of [30, 72]) { ctx.fillRect(lx - 2, fy + 87, 5, 5); ctx.fillRect(lx - 1, fy + 86, 3, 7); ctx.fillRect(lx - 3, fy + 88, 7, 3); }
+    // open door with yellow/black frame
+    ctx.fillStyle = '#9a4a24'; ctx.fillRect(104, fy + 51, 28, 57);
+    ctx.fillStyle = '#c86a2a'; ctx.fillRect(108, fy + 60, 20, 20);
+    for (let y = 51; y < 108; y += 4) { ctx.fillStyle = '#f2c230'; ctx.fillRect(103, fy + y, 2, 2); ctx.fillRect(131, fy + y + 2, 2, 2); ctx.fillStyle = '#16161d'; ctx.fillRect(103, fy + y + 2, 2, 2); ctx.fillRect(131, fy + y, 2, 2); }
+    ctx.fillStyle = '#f2a33a'; ctx.fillRect(110, fy + 64, 14, 4); ctx.fillRect(124, fy + 63, 1, 6); ctx.fillRect(125, fy + 64, 1, 4);
+    // stone pilaster, number 18, blue door, street plaque
+    ctx.fillStyle = '#d8ccae'; ctx.fillRect(138, fy + 14, 6, 96);
+    ctx.fillStyle = '#1f3a78'; ctx.fillRect(146, fy + 42, 7, 5); ctx.fillStyle = '#ffffff'; ctx.fillRect(147, fy + 44, 1, 2); ctx.fillRect(149, fy + 43, 3, 3);
+    ctx.fillStyle = '#1f3a78'; ctx.fillRect(146, fy + 60, 12, 6); ctx.fillStyle = '#ffffff'; ctx.fillRect(148, fy + 62, 8, 1); ctx.fillRect(148, fy + 64, 6, 1);
+    ctx.fillStyle = '#1f4fa0'; ctx.fillRect(160, fy + 48, 16, 60);
+    ctx.fillStyle = '#16307a'; ctx.fillRect(160, fy + 48, 16, 2); ctx.fillRect(167, fy + 50, 1, 58);
+    // pink paved pavement and kerb
+    ctx.fillStyle = '#b8716a'; ctx.fillRect(0, fy + 108, W, 12);
+    ctx.fillStyle = '#a35f59';
+    for (let x = 0; x < W; x += 6) ctx.fillRect(x, fy + 108, 1, 12);
+    ctx.fillRect(0, fy + 114, W, 1);
+    ctx.fillStyle = '#b9bdc4'; ctx.fillRect(0, fy + 119, W, 3);
   }
 
   function drawRow(r, sy) {
@@ -994,15 +1180,15 @@
       ctx.drawImage(S.heart, 52 + i * 9, 4);
     }
     ctx.globalAlpha = 1;
-    text('NIV ' + g.level, 84, 3, '#ffffff');
+    text(fmtTime(state === 'finish' || state === 'over' ? g.finishTime || g.t : g.t), 84, 3, '#ffffff');
     // Route progress bar
     const x0 = 6, x1 = 136, y = 16;
-    const tourM = ((g.dist + (H - g.player.y)) * MPP) % ROUTE_LEN;
+    const tourM = Math.max(0, (g.dist + (H - g.player.y)) * MPP);
     ctx.fillStyle = '#3a4460'; ctx.fillRect(x0, y, x1 - x0, 2);
-    const px = x0 + (x1 - x0) * Math.min(1, tourM / ROUTE[ROUTE.length - 1].m);
+    const px = x0 + (x1 - x0) * Math.min(1, tourM / FINISH_M);
     ctx.fillStyle = '#f2c230'; ctx.fillRect(x0, y, px - x0, 2);
     for (const z of ROUTE) {
-      const sx = x0 + (x1 - x0) * z.m / ROUTE[ROUTE.length - 1].m;
+      const sx = x0 + (x1 - x0) * z.m / FINISH_M;
       ctx.fillStyle = tourM >= z.m ? '#f7d451' : '#8a94b0';
       ctx.fillRect(Math.round(sx) - 1, y - 1, 2, 4);
     }
@@ -1033,6 +1219,11 @@
       drawPlayer();
       air.forEach(drawEnt);
       drawPops();
+      if (state === 'intro') drawBoutique(24);
+      else if (g.facadeT !== undefined && g.facadeT < 0.7) {
+        const k = g.facadeT / 0.7;
+        ctx.globalAlpha = 1 - k; drawBoutique(24 - Math.round(k * k * 150)); ctx.globalAlpha = 1;
+      }
     }
     ctx.restore();
     if (state !== 'title') drawHUD();
@@ -1042,8 +1233,10 @@
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (state === 'play') update(dt);
-    else if (state === 'title') demo.dist += 45 * dt;
+    if (state === 'play') { update(dt); if (g.facadeT !== undefined) g.facadeT += dt; }
+    else if (state === 'intro') updateIntro(dt);
+    else if (state === 'finish') updateFinish(dt);
+    else if (state === 'title') demo.dist = (demo.dist + 45 * dt) % (FINISH_M / MPP - 700);
     render();
     requestAnimationFrame(frame);
   }
@@ -1069,11 +1262,16 @@
     setTimeout(() => el.remove(), 1900);
   }
 
+  function fmtTime(t) {
+    const m = Math.floor(t / 60), sec = Math.floor(t % 60), d = Math.floor(t * 10) % 10;
+    return `${m}'${String(sec).padStart(2, '0')}"${d}`;
+  }
+
   function currentScore() { return g ? g.bonus + Math.floor(g.dist * MPP / 10) : 0; }
 
   function showScreen(id) {
     ['titleScreen', 'pauseScreen', 'overScreen'].forEach(s => $(s).hidden = s !== id);
-    $('hudBtns').hidden = !(state === 'play' || state === 'pause');
+    $('hudBtns').hidden = !(state === 'play' || state === 'pause' || state === 'intro');
   }
 
   // ---------- Music : « Cyclospace » by Stilic Force ----------
@@ -1089,12 +1287,10 @@
     if (music.paused) { music.currentTime = 0; }
     playMusic();
     g = newGame();
-    state = 'play';
+    state = 'intro';
     keys.clear();
     fx.innerHTML = '';
     showScreen(null);
-    showPlaque(ROUTE[0]);
-    setTimeout(() => { if (state === 'play' && g.t < 3) shout('Direction Notre-Dame !'); }, 700);
   }
 
   function pause() {
@@ -1106,31 +1302,143 @@
     state = 'play'; last = performance.now(); playMusic(); showScreen(null);
   }
 
+  // ---------- Local leaderboard (this device) ----------
+  function loadBoard() { try { return JSON.parse(localStorage.getItem('papeCyclo.board')) || []; } catch (e) { return []; } }
+  function saveBoard(b) { try { localStorage.setItem('papeCyclo.board', JSON.stringify(b)); } catch (e) {} }
+  function getName() { try { return localStorage.getItem('papeCyclo.name') || ''; } catch (e) { return ''; } }
+  function setName(n) { try { localStorage.setItem('papeCyclo.name', n); } catch (e) {} }
+  let lastEntryId = null;
+
+  function renderBoard() {
+    const list = $('boardList');
+    list.textContent = '';
+    const board = loadBoard().slice(0, 5);
+    if (!board.length) {
+      const li = document.createElement('li'); li.className = 'empty';
+      li.textContent = 'Aucun score pour l\'instant sur cet appareil.';
+      list.appendChild(li); return;
+    }
+    board.forEach((e, i) => {
+      const li = document.createElement('li');
+      if (e.id === lastEntryId) li.className = 'me';
+      const cells = [String(i + 1), e.name || 'Pape anonyme', e.time ? fmtTime(e.time) : e.zone, String(e.score)];
+      ['rk', 'nm', 'tm', 'sc'].forEach((cls, k) => {
+        const sp = document.createElement('span'); sp.className = cls; sp.textContent = cells[k]; li.appendChild(sp);
+      });
+      list.appendChild(li);
+    });
+  }
+
+  // ---------- End-screen map ----------
+  function drawMap(reachedM, won) {
+    const mc = $('mapCv');
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const cw = mc.clientWidth || 300, ch = cw * 10 / 16;
+    mc.width = Math.round(cw * dpr); mc.height = Math.round(ch * dpr);
+    const c = mc.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const X = v => v * cw, Y = v => v * ch;
+    c.fillStyle = '#1a2440'; c.fillRect(0, 0, cw, ch);
+    // city blocks texture
+    c.fillStyle = '#212d4d';
+    for (let i = 0; i < 60; i++) c.fillRect(hh(i * 3) * cw, hh(i * 5 + 1) * ch, 6 + hh(i * 7) * 16, 4 + hh(i * 11) * 10);
+    // Seine
+    c.strokeStyle = '#3b6c8c'; c.lineWidth = ch * 0.05;
+    c.beginPath(); c.moveTo(0, Y(0.2)); c.bezierCurveTo(X(0.35), Y(0.08), X(0.6), Y(0.2), cw, Y(0.08)); c.stroke();
+    // Périphérique
+    c.strokeStyle = '#4a5578'; c.lineWidth = 3;
+    c.beginPath(); c.moveTo(0, Y(0.86)); c.quadraticCurveTo(X(0.5), Y(0.8), cw, Y(0.87)); c.stroke();
+    c.font = `${Math.round(ch * 0.075)}px VT323, monospace`; c.textBaseline = 'middle';
+    c.fillStyle = '#6f86b0'; c.textAlign = 'left';
+    c.fillText('Seine', X(0.03), Y(0.12)); c.fillText('MONTROUGE', X(0.03), Y(0.95));
+    c.textAlign = 'right'; c.fillText('Périphérique', X(0.97), Y(0.79)); c.fillText('PARIS', X(0.97), Y(0.68));
+    // route
+    const pts = ROUTE.map(z => ({ m: z.m, x: X(z.px), y: Y(z.py), label: z.stop })).concat([{ m: MAP_END.m, x: X(MAP_END.px), y: Y(MAP_END.py) }]);
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    c.strokeStyle = '#56607e'; c.lineWidth = 3;
+    c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)); c.stroke();
+    // travelled part
+    let end = pts[0];
+    c.strokeStyle = '#f2c230'; c.lineWidth = 3.5;
+    c.beginPath(); c.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if (reachedM >= b.m) { c.lineTo(b.x, b.y); end = b; continue; }
+      const k = Math.max(0, (reachedM - a.m) / (b.m - a.m));
+      end = { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+      c.lineTo(end.x, end.y); break;
+    }
+    c.stroke();
+    // stops
+    const labelled = { 0: 'right', 2: 'left', 4: 'right', 6: 'left', 7: 'right' };
+    pts.forEach((p, i) => {
+      if (i === pts.length - 1) return;
+      c.fillStyle = reachedM >= p.m ? '#f7d451' : '#8a94b0';
+      c.beginPath(); c.arc(p.x, p.y, 2.5, 0, Math.PI * 2); c.fill();
+      if (labelled[i]) {
+        c.fillStyle = '#c9d2e8'; c.textAlign = labelled[i] === 'right' ? 'left' : 'right';
+        const txt = i === 0 ? 'Boutique du Futur' : p.label;
+        c.fillText(txt, p.x + (labelled[i] === 'right' ? 7 : -7), p.y);
+      }
+    });
+    // Notre-Dame
+    const nd = pts[pts.length - 1];
+    c.fillStyle = '#f6f2e8'; c.fillRect(nd.x - 1, nd.y - 7, 2, 12); c.fillRect(nd.x - 4, nd.y - 4, 8, 2);
+    c.textAlign = 'left'; c.fillStyle = '#f6f2e8'; c.fillText('Notre-Dame', nd.x + 7, nd.y);
+    // where the Pope stopped
+    if (won) {
+      c.fillStyle = '#f2c230'; c.beginPath(); c.arc(nd.x, nd.y, 7, 0, Math.PI * 2); c.lineWidth = 2; c.strokeStyle = '#f2c230'; c.stroke();
+    } else {
+      c.strokeStyle = '#ff6b5e'; c.lineWidth = 2.5;
+      c.beginPath(); c.moveTo(end.x - 4, end.y - 4); c.lineTo(end.x + 4, end.y + 4); c.moveTo(end.x + 4, end.y - 4); c.lineTo(end.x - 4, end.y + 4); c.stroke();
+    }
+  }
+
   let lastShare = '';
+  let lastMap = null;
   function gameOver() {
     state = 'over';
     setMusicRate(1); music.volume = 0.25;
     const score = currentScore();
-    const best = Math.max(getBest(), score);
-    const isRecord = score >= best && score > 0 && score > getBest();
-    setBest(best);
-    const m = Math.floor(g.dist * MPP + (H - g.player.y) * MPP);
+    const prevBest = getBest();
+    setBest(Math.max(prevBest, score));
+    const m = Math.min(FINISH_M, Math.floor((g.dist + (H - g.player.y)) * MPP));
     const zone = ROUTE[zoneIndexAt(m)].stop;
-    $('overTitle').textContent = isRecord ? 'Record !' : pick(['Amen.', 'Ite, missa est.', 'Sacrebleu !', 'Pardonnez-lui.']);
+    const won = g.won;
+    $('overEyebrow').textContent = won ? 'Mission accomplie' : 'Fin de la tournée';
+    $('overTitle').textContent = won ? 'Alléluia !' : score > prevBest ? 'Record !' : pick(['Amen.', 'Ite, missa est.', 'Sacrebleu !', 'Pardonnez-lui.']);
     $('overScore').textContent = score;
-    $('bestOver').textContent = 'Meilleur score : ' + best;
-    $('stZone').textContent = (g.tour > 0 ? `${g.tour + 1}e tour · ` : '') + zone;
-    $('stBells').textContent = g.bells;
-    $('stAngels').textContent = g.angels;
-    $('stStilic').textContent = g.stilics;
-    $('stLevel').textContent = g.level;
-    $('stDist').textContent = m >= 1000 ? (m / 1000).toFixed(1).replace('.', ',') + ' km' : m + ' m';
+    const parts = [];
+    parts.push(won ? `<b>${fmtTime(g.finishTime)}</b>` : `Arrêté à <b>${zone}</b>`);
+    parts.push(`Niv. <b>${g.level}</b>`, `<b>${g.bells}</b> cloches`, `<b>${g.angels}</b> anges`, `<b>${g.stilics}</b> jetons SF`);
+    $('overSummary').innerHTML = parts.join(' · ');
     $('copyMsg').textContent = '';
     $('shareText').hidden = true;
-    lastShare = `J'ai fait ${score} points au jeu « Le Pape en Cyclospace » ⛪🚲 Niveau ${g.level}, ${g.bells} cloches sonnées, arrivé jusqu'à ${zone}. Qui fait mieux ?`;
-    $('bestTitle').textContent = 'Meilleur score : ' + best;
-    setTimeout(() => { showScreen('overScreen'); $('againBtn').focus(); }, 650);
+    lastShare = won
+      ? `Boutique du Futur → Notre-Dame en ${fmtTime(g.finishTime)} ! ${score} points au jeu « Le Pape en Cyclospace » ⛪🚲 Qui fait mieux ?`
+      : `J'ai fait ${score} points au jeu « Le Pape en Cyclospace » ⛪🚲 Le pape s'est arrêté à ${zone} (niveau ${g.level}). Qui fait mieux ?`;
+    // leaderboard
+    lastEntryId = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    const board = loadBoard();
+    board.push({ id: lastEntryId, name: getName(), score, time: won ? g.finishTime : null, zone });
+    board.sort((a, b) => b.score - a.score);
+    saveBoard(board.slice(0, 20));
+    $('nameInput').value = getName();
+    renderBoard();
+    $('bestTitle').textContent = 'Meilleur score : ' + Math.max(prevBest, score);
+    lastMap = [m, won];
+    setTimeout(() => { showScreen('overScreen'); drawMap(m, won); $('againBtn').focus(); }, won ? 200 : 650);
   }
+
+  $('nameInput').addEventListener('input', e => {
+    const name = e.target.value.trim().slice(0, 14);
+    setName(name);
+    const board = loadBoard();
+    const mine = board.find(x => x.id === lastEntryId);
+    if (mine) { mine.name = name; saveBoard(board); renderBoard(); }
+  });
+  $('nameInput').addEventListener('keydown', e => e.stopPropagation());
+  new ResizeObserver(() => { if (state === 'over' && lastMap) drawMap(lastMap[0], lastMap[1]); }).observe($('mapCv'));
 
   $('playBtn').addEventListener('click', start);
   $('againBtn').addEventListener('click', start);
@@ -1138,7 +1446,7 @@
   $('pauseBtn').addEventListener('click', () => state === 'play' ? pause() : resume());
   $('soundBtn').addEventListener('click', () => {
     muted = !muted; audio();
-    if (muted) music.pause(); else if (state === 'play' || state === 'over') playMusic();
+    if (muted) music.pause(); else if (state === 'play' || state === 'intro' || state === 'finish' || state === 'over') playMusic();
     $('soundWaves').style.display = muted ? 'none' : '';
     $('soundBtn').setAttribute('aria-label', muted ? 'Remettre le son' : 'Couper le son');
   });
